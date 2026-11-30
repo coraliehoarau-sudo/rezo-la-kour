@@ -1640,6 +1640,7 @@ html.rlk-grand #rlk-feybar{font-size:16px}
       <button class="btn btn-primary btn-sm" type="button" onclick="rlkPlCrenAjout()">Ajouter ce créneau</button>
     </div>
     <div class="card"><div class="card-title">Plannings existants</div><div id="pl-admin-list"><div class="rlk-note">Chargement…</div></div></div>
+    <div class="card" style="margin-top:14px"><div class="card-title">Gérer les créneaux et les inscrits</div><div class="rlk-note" style="margin-top:0">C'est ici, et seulement ici, que l'on modifie, supprime ou complète les créneaux. Les adhérents ne voient que l'agenda et leur propre inscription.</div><div class="fr"><label>Planning</label><select id="pg-pl" onchange="RLK.plGer=this.value;rlkPlGererRender()"></select></div><div id="pl-ger"><div class="rlk-note">Choisissez un planning.</div></div></div>
   </div>
   <div id="reglaj-benevolat" style="display:none">
     <div class="card" style="margin-bottom:14px"><div class="card-title">Heures de présence (plannings) et bénévolat</div>
@@ -10042,7 +10043,7 @@ function rlkPlSheetShow() {
   var old = document.getElementById('pl-sheet'); if (old) old.remove();
   var P = RLK.pl, cid = RLK.plSheet; if (!P || !cid) return;
   var c = P.creneaux.filter(function(x) { return x.id === cid; })[0]; if (!c) { RLK.plSheet = null; return; }
-  var po = P.postes.filter(function(x) { return x.id === c.poste_id; })[0] || {}, adm = rlkIsAdmin(), uid = currentUser && currentUser.id;
+  var po = P.postes.filter(function(x) { return x.id === c.poste_id; })[0] || {}, adm = false, uid = currentUser && currentUser.id;  // v6.2 : la gestion se fait dans Réglaj uniquement
   var e = rlkPlEtat(c), ins = P.insc.filter(function(i) { return i.creneau_id === cid; }), mon = ins.filter(function(i) { return i.user_id === uid; })[0], est = !!mon;
   var col = e.manque ? '#B3261E' : '#1b7a4a';
   var act = est ? '<button class="btn btn-ghost" style="width:100%" type="button" onclick="rlkPlLeave(\'' + mon.id + '\')">Annuler mon inscription</button>' : (e.complet ? '<div class="badge b-err" style="display:block;text-align:center;padding:10px">Complet</div>' : '<button class="btn btn-primary" style="width:100%;padding:12px" type="button" onclick="rlkPlJoin(\'' + c.id + '\')">Je m\'inscris</button>');
@@ -10050,7 +10051,7 @@ function rlkPlSheetShow() {
     + '<div style="font-size:.85rem;color:' + col + ';font-weight:700;margin:6px 0">' + (e.manque ? 'Il manque ' + e.manque + ' personne' + (e.manque > 1 ? 's' : '') : (e.complet ? 'Complet' : 'Couvert')) + ' · ' + e.n + '/' + (c.min_pers || 0) + ' minimum' + (c.max_pers != null ? ', ' + c.max_pers + ' maximum' : '') + '</div>'
     + '<div style="margin:8px 0"><b>Inscrits :</b> ' + (ins.length ? ins.map(function(i) { return rlkEsc(i.prenom) + (adm ? ' <a href="#" style="color:var(--red)" onclick="rlkPlRetire(\'' + i.id + '\');return false" title="Retirer">×</a>' : ''); }).join(', ') : '<span class="rlk-note" style="margin:0">personne pour l\'instant</span>') + '</div>'
     + '<div style="margin:10px 0">' + act + '</div>' + rlkPlMatHtml(c, ins, est, adm)
-    + (adm ? '<div style="margin-top:10px;display:flex;gap:12px;flex-wrap:wrap"><a href="#" style="font-size:.85rem" onclick="rlkPlAjoutPers(\'' + c.id + '\');return false">+ ajouter quelqu\'un</a><a href="#" style="font-size:.85rem" onclick="rlkPlMinMax(\'' + c.id + '\');return false">Modifier min/max</a><a href="#" style="font-size:.85rem;color:var(--red)" onclick="rlkPlCrenSuppr(\'' + c.id + '\');return false">Supprimer ce créneau</a></div>' : '');
+    + (adm ? '<div style="margin-top:10px;display:flex;gap:12px;flex-wrap:wrap"><a href="#" style="font-size:.85rem" onclick="rlkPlAjoutPers(\'' + c.id + '\');return false">+ ajouter quelqu\'un</a><a href="#" style="font-size:.85rem" onclick="rlkPlCrenEdit(\'' + c.id + '\');return false">Modifier jour, heures, poste ou note</a><a href="#" style="font-size:.85rem" onclick="rlkPlMinMax(\'' + c.id + '\');return false">Modifier min/max</a><a href="#" style="font-size:.85rem;color:var(--red)" onclick="rlkPlCrenSuppr(\'' + c.id + '\');return false">Supprimer ce créneau</a></div>' : '');
   var d = document.createElement('div'); d.id = 'pl-sheet'; d.setAttribute('style', 'position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:2000;display:flex;align-items:flex-end;justify-content:center');
   d.onclick = function(ev) { if (ev.target === d) rlkPlSheetClose(); };
   d.innerHTML = '<div style="background:#fff;width:100%;max-width:540px;max-height:88vh;overflow:auto;border-radius:18px 18px 0 0;padding:16px 16px 24px;box-shadow:0 -6px 24px rgba(0,0,0,.2)">' + h + '</div>';
@@ -10058,6 +10059,70 @@ function rlkPlSheetShow() {
 }
 var rlkPlRenderOrig60 = rlkPlRender;
 rlkPlRender = function() { rlkPlRenderOrig60.apply(this, arguments); if (RLK.plSheet) rlkPlSheetShow(); };
+
+// ═══ v6.1 : modifier un créneau sans toucher aux inscriptions ; suppression qui nomme les personnes concernées ═══
+function plHM(ts) { return new Date(ts).toLocaleTimeString('fr-FR', {hour: '2-digit', minute: '2-digit', timeZone: RLK_PL_TZ}); }
+function rlkPlCrenEdit(cid) {
+  var P = RLK.pl, c = P.creneaux.filter(function(x) { return x.id === cid; })[0]; if (!c) return;
+  var postes = P.postes.filter(function(x) { return x.planning_id === c.planning_id; }).sort(function(a, b) { return (a.ordre || 0) - (b.ordre || 0); });
+  var cur = postes.filter(function(x) { return x.id === c.poste_id; })[0];
+  var j = prompt('Jour (AAAA-MM-JJ)', plJour(c.debut)); if (j === null) return;
+  var h1 = prompt('Heure de début (ex. 08:00)', plHM(c.debut)); if (h1 === null) return;
+  var h2 = prompt('Heure de fin (ex. 12:00 ; 24:00 pour minuit)', plHM(c.fin) === '00:00' ? '24:00' : plHM(c.fin)); if (h2 === null) return;
+  var pn = prompt('Poste : tapez le numéro\n' + postes.map(function(x, i) { return (i + 1) + ' = ' + x.nom; }).join('\n'), String(Math.max(0, postes.indexOf(cur)) + 1)); if (pn === null) return;
+  var note = prompt('Note affichée sur le créneau (facultatif)', c.note || ''); if (note === null) return;
+  var po = postes[(parseInt(pn, 10) || 0) - 1], ok = /^\d{1,2}:\d{2}$/, pad = function(t) { return ('0' + t).slice(-5); };
+  if (!po || !/^\d{4}-\d{2}-\d{2}$/.test(j.trim()) || !ok.test(h1.trim()) || !ok.test(h2.trim())) { toast('Jour, heures ou poste invalides. Rien n\'a été modifié.'); return; }
+  var deb = Date.parse(j.trim() + 'T' + pad(h1.trim()) + ':00+04:00'), fin = h2.trim() === '24:00' ? Date.parse(j.trim() + 'T00:00:00+04:00') + 864e5 : Date.parse(j.trim() + 'T' + pad(h2.trim()) + ':00+04:00');
+  if (!(fin > deb)) { toast('L\'heure de fin doit suivre celle du début. Rien n\'a été modifié.'); return; }
+  var ins = P.insc.filter(function(i) { return i.creneau_id === cid; }), conflits = [];
+  ins.forEach(function(i) { P.insc.forEach(function(o) { if (o.user_id === i.user_id && o.creneau_id !== cid) { var oc = P.creneaux.filter(function(x) { return x.id === o.creneau_id; })[0]; if (oc && +new Date(oc.debut) < fin && +new Date(oc.fin) > deb) conflits.push(i.prenom); } }); });
+  var msg = ins.length ? ins.length + ' personne(s) inscrite(s) gardent leur place : ' + ins.map(function(i) { return i.prenom; }).join(', ') + '.' : 'Aucune inscription sur ce créneau.';
+  if (conflits.length) msg += '\nAttention : ' + conflits.filter(function(v, k, a) { return a.indexOf(v) === k; }).join(', ') + ' sera inscrit(e) sur deux créneaux en même temps.';
+  if (!confirm(msg + '\nEnregistrer la modification ?')) return;
+  sb.from('rlk_pl_creneaux').update({debut: new Date(deb).toISOString(), fin: new Date(fin).toISOString(), poste_id: po.id, note: note.trim() || null}).eq('id', cid).select().then(function(r) {
+    if (r.error || !(r.data || []).length) { toast(r.error ? rlkErr(r.error) : 'Modification refusée'); return; }
+    toast('✓ Créneau modifié, inscriptions conservées'); rlkPlLoad();
+  });
+}
+rlkPlCrenSuppr = function(cid) {
+  var ins = (RLK.pl.insc || []).filter(function(i) { return i.creneau_id === cid; });
+  var msg = ins.length ? 'ATTENTION : ' + ins.length + ' personne(s) seront désinscrites et ne pourront pas être récupérées :\n' + ins.map(function(i) { return '• ' + i.prenom; }).join('\n') + '\n\nPour seulement changer le jour, les heures ou le poste, annulez et utilisez « Modifier jour, heures, poste ou note ».\n\nSupprimer quand même ce créneau ?' : 'Supprimer ce créneau (aucune inscription) ?';
+  if (!confirm(msg)) return;
+  sb.from('rlk_pl_creneaux').delete().eq('id', cid).then(function() { rlkPlSheetClose(); rlkPlLoad(); });
+};
+
+// ═══ v6.2 : gestion des créneaux réservée à Réglaj ═══
+function rlkPlGererCharge() {
+  Promise.all([sb.from('rlk_pl_plannings').select('*').order('date_debut', {ascending: false}), sb.from('rlk_pl_postes').select('*').order('ordre'), sb.from('rlk_pl_creneaux').select('*').order('debut').limit(3000), sb.from('rlk_pl_inscriptions').select('*').limit(8000)]).then(function(rs) {
+    if (rs[0].error) return;
+    RLK.pl = {plannings: rs[0].data || [], postes: rs[1].data || [], creneaux: rs[2].data || [], insc: rs[3].data || []};
+    var sel = document.getElementById('pg-pl'); if (sel) { var cur = RLK.plGer || sel.value; sel.innerHTML = RLK.pl.plannings.map(function(x) { return '<option value="' + x.id + '">' + rlkEsc(x.titre) + '</option>'; }).join(''); if (cur && RLK.pl.plannings.some(function(x) { return x.id === cur; })) sel.value = cur; RLK.plGer = sel.value; }
+    rlkPlGererRender();
+  });
+}
+function rlkPlGererRender() {
+  var box = document.getElementById('pl-ger'); if (!box || !RLK.pl) return;
+  var P = RLK.pl, pid = RLK.plGer; if (!pid) { box.innerHTML = '<div class="rlk-note">Aucun planning.</div>'; return; }
+  var po = {}; P.postes.forEach(function(x) { po[x.id] = x; });
+  var cr = P.creneaux.filter(function(c) { return c.planning_id === pid; }).sort(function(a, b) { return new Date(a.debut) - new Date(b.debut) || ((po[a.poste_id] || {}).ordre || 0) - ((po[b.poste_id] || {}).ordre || 0); });
+  if (!cr.length) { box.innerHTML = '<div class="rlk-note">Aucun créneau dans ce planning.</div>'; return; }
+  var last = '', h = '';
+  cr.forEach(function(c) {
+    var j = plJour(c.debut), ins = P.insc.filter(function(i) { return i.creneau_id === c.id; }), e = rlkPlEtat(c);
+    if (j !== last) { last = j; h += '<div style="font-weight:700;margin:14px 0 6px">' + plJourLib(j) + '</div>'; }
+    h += '<div style="border:1px solid var(--border);border-left:4px solid ' + (e.manque ? '#B3261E' : '#1b7a4a') + ';border-radius:8px;padding:8px 10px;margin-bottom:6px">'
+      + '<div><b>' + plH(c.debut) + ' à ' + plH(c.fin) + '</b> · ' + rlkEsc((po[c.poste_id] || {}).nom || '') + (c.note ? ' <span class="rlk-note" style="margin:0">(' + rlkEsc(c.note) + ')</span>' : '') + ' <span style="font-size:.8rem;color:' + (e.manque ? '#B3261E' : '#1b7a4a') + '">' + e.n + '/' + (c.min_pers || 0) + ' min' + (c.max_pers != null ? ', ' + c.max_pers + ' max' : '') + '</span></div>'
+      + '<div style="font-size:.85rem;margin:4px 0">' + (ins.length ? ins.map(function(i) { return rlkEsc(i.prenom) + ' <a href="#" style="color:var(--red)" onclick="rlkPlRetire(\'' + i.id + '\');return false" title="Retirer">×</a>'; }).join(', ') : '<span class="rlk-note" style="margin:0">personne</span>') + '</div>'
+      + '<div style="display:flex;gap:12px;flex-wrap:wrap;font-size:.8rem"><a href="#" onclick="rlkPlAjoutPers(\'' + c.id + '\');return false">+ ajouter quelqu\'un</a><a href="#" onclick="rlkPlCrenEdit(\'' + c.id + '\');return false">Modifier jour, heures, poste, note</a><a href="#" onclick="rlkPlMinMax(\'' + c.id + '\');return false">Min / max</a><a href="#" style="color:var(--red)" onclick="rlkPlCrenSuppr(\'' + c.id + '\');return false">Supprimer</a></div>'
+      + '<details style="margin-top:6px"><summary style="font-size:.8rem;cursor:pointer">Matériel à prévoir</summary><textarea id="plb-' + c.id + '" rows="3" placeholder="un objet par ligne, « objet | quantité »">' + rlkEsc(c.besoin || '') + '</textarea><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px"><button type="button" class="btn btn-primary btn-xs" onclick="rlkPlBesoinSave(\'' + c.id + '\',false)">Enregistrer</button><button type="button" class="btn btn-outline btn-xs" onclick="rlkPlBesoinSave(\'' + c.id + '\',true)">Appliquer à tous les créneaux de ce poste</button></div></details></div>';
+  });
+  box.innerHTML = h;
+}
+var rlkPlRenderOrig62 = rlkPlRender;
+rlkPlRender = function() { rlkPlRenderOrig62.apply(this, arguments); if (RLK.plGer) rlkPlGererRender(); };
+var rlkPlAdminOrig62 = rlkPlAdmin;
+rlkPlAdmin = function() { rlkPlAdminOrig62.apply(this, arguments); rlkPlGererCharge(); };
 </script>
 
 
